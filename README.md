@@ -2,7 +2,7 @@
 
 Node-RED palette for multi-step mechanics (onboarding, loyalty, reactivation) as persistent state machines: one definition in JSON reviewed with the flow, one instance per entity in Redis, timers and atomic transitions from every pod.
 
-> **Status:** `1.0.0` prepared locally, not published to npm. Implemented: definitions with validation and up to two previous versions, enroll, event, actions, exit, query, timers, migrations, editor dialog with a live diagram, the "journeys" sidebar, admin routes, metrics, dashboard and alerts. The originally specified checks on three real pods and a month of driver onboarding in dev have not been completed.
+> **Version:** `1.0.0`. Implemented: definitions with validation and up to two previous versions, enroll, event, actions, exit, query, timers, migrations, editor dialog with a live diagram, the "journeys" sidebar, admin routes, metrics, dashboard and alerts. The originally specified checks on three real pods and a month of driver onboarding in dev have not been completed.
 
 ## Requirements
 
@@ -182,7 +182,7 @@ npm run build:schema        # regenerate resources/schema.json
 
 The load test drains enrollment actions before timing event throughput, counts only applied events, and includes completion of all submitted events in the throughput window. JRN-NFR-2 requires at least 700 achieved events/s, p99 <= 10 ms and timer lag <= 5 s. Thresholds use unrounded values, so set a target above 700 to allow for scheduling overhead. Timer acceptance requires `DURATION_S > 70` and at least one timer to fire during the load; shorter runs are diagnostic only. `LOAD_MIN_THROUGHPUT`, `LOAD_MAX_P99_MS` and `LOAD_MAX_TIMER_LAG_S` can override the default thresholds for diagnostics.
 
-Two local runs with Kit 1.5.0 and ioredis 6.1.1 (Node 26.13.1, Redis 8.10.1 without persistence, 100,000 instances, 80 s, three engine clients in one process) had different outcomes: at a target of 750 events/s, 749.88 events/s and 2.256 s timer lag passed, but p99 was 137.21 ms; at 720 events/s, 719.93 events/s, p99 7.18 ms and 2.585 s timer lag met the thresholds. These are not real pods or production-like Redis; repeat on three real pods with production Redis persistence settings before RC.
+Four local runs with Kit 1.5.0 and ioredis 6.1.1 (Node 26.13.1, Redis 8.10.1 without persistence, 100,000 instances, 80 s, three engine clients in one process) had different outcomes. At a target of 720 events/s, two runs achieved 719.93 and 719.95 events/s, with p99 7.18 and 8.20 ms and timer lag 2.585 and 2.075 s. At 750 events/s, two runs achieved 749.88 and 749.90 events/s, with timer lag 2.256 and 3.466 s, but p99 137.21 and 105.89 ms exceeded the threshold. These are not real pods or production-like Redis; verify performance on three real pods with production Redis persistence settings.
 
 Requirement IDs (`JRN-*`) are listed in [docs/requirements.md](docs/requirements.md).
 

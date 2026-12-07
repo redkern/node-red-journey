@@ -1,8 +1,8 @@
 # Changelog
 
-## 1.0.0 - unreleased
+## 1.0.0
 
-First implementation of the specification ("ТЗ: @redkern/node-red-journey"). Covers the scope of 1.0.0-alpha.1, alpha.2 and beta.1. Not published to npm: only 1.0.0 and above go to npm.
+First implementation of the specification ("ТЗ: @redkern/node-red-journey"), including the scope of the earlier development versions.
 
 - Update Kit and ioredis dependencies; improve load-test acceptance checks and Node-RED catalog compatibility.
 - Definition config node with JSON Schema plus semantic validation (reachability, path to final, final without transitions, timer ranges, guards), errors with JSON paths in the dialog and on deploy; up to two previous versions; migrations and `onRemoved: exit`.
