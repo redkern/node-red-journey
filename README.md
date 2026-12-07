@@ -188,7 +188,7 @@ Requirement IDs (`JRN-*`) are listed in [docs/requirements.md](docs/requirements
 
 ## Releases
 
-The manually triggered bootstrap workflow creates `0.0.0-stage` only when the package does not exist, using the `NPM_BOOTSTRAP_TOKEN` secret in the `npm` GitHub environment. npm may assign `latest` to the first published version even when another dist-tag is requested; the placeholder is not a stable release. Configure Trusted Publishing for `release.yml` and the `npm` environment after bootstrap. Stable version tags run CI and publish with Trusted Publishing.
+The manually triggered bootstrap workflow stages `0.0.1-bootstrap` only when the package does not exist, using the `NPM_BOOTSTRAP_TOKEN` secret in the `npm` GitHub environment. npm creates the public placeholder `0.0.0-stage`; the staged version is not public unless approved and should be rejected after bootstrap. The placeholder is not a stable release. Configure Trusted Publishing for `release.yml` and the `npm` environment after bootstrap. Stable version tags run CI and publish with Trusted Publishing.
 
 ## Security and support
 

@@ -45,9 +45,9 @@ jobs:
       - run: npm audit --omit=dev --audit-level=high
       - name: Create bootstrap tarball
         run: |
-          npm version 0.0.0-stage --no-git-tag-version --ignore-scripts
+          npm version 0.0.1-bootstrap --no-git-tag-version --ignore-scripts
           npm pack
-      - name: Publish bootstrap package
+      - name: Stage bootstrap package
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_BOOTSTRAP_TOKEN }}
-        run: npm publish redkern-node-red-journey-0.0.0-stage.tgz --access public --provenance --tag stage
+        run: npm stage publish redkern-node-red-journey-0.0.1-bootstrap.tgz --access public --provenance --tag stage
