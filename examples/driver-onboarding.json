@@ -1,0 +1,274 @@
+[
+  {
+    "id": "a1b2c3d4e5f60001",
+    "type": "tab",
+    "label": "Driver onboarding journey",
+    "info": "Example for @redkern/node-red-journey. Set the Redis host on the definition node."
+  },
+  {
+    "id": "a1b2c3d4e5f60002",
+    "type": "redkern-journey-def",
+    "name": "",
+    "definition": "{\n  \"id\": \"driver-onboarding\",\n  \"version\": 1,\n  \"entity\": \"driver\",\n  \"initial\": \"welcomed\",\n  \"reenroll\": \"never\",\n  \"states\": {\n    \"welcomed\": {\n      \"enter\": [\n        \"welcome_push\"\n      ],\n      \"on\": {\n        \"trip_completed\": {\n          \"to\": \"activated\",\n          \"set\": {\n            \"vars.firstTripAt\": \"payload.ts\"\n          }\n        }\n      },\n      \"after\": [\n        {\n          \"in\": \"72h\",\n          \"to\": \"reminded\"\n        }\n      ]\n    },\n    \"reminded\": {\n      \"enter\": [\n        \"reminder_sms\"\n      ],\n      \"on\": {\n        \"trip_completed\": {\n          \"to\": \"activated\",\n          \"set\": {\n            \"vars.firstTripAt\": \"payload.ts\"\n          }\n        }\n      },\n      \"after\": [\n        {\n          \"in\": \"7d\",\n          \"to\": \"expired\"\n        }\n      ]\n    },\n    \"activated\": {\n      \"enter\": [\n        \"give_bonus\"\n      ],\n      \"final\": true\n    },\n    \"expired\": {\n      \"final\": true\n    }\n  }\n}",
+    "previous": "[]",
+    "redisMode": "standalone",
+    "redisHost": "127.0.0.1",
+    "redisPort": 6379,
+    "redisDb": 0,
+    "redisNodes": "[]",
+    "redisTls": false,
+    "redisConnectTimeoutMs": 10000,
+    "redisCommandTimeoutMs": 5000,
+    "actionTtlHours": 24
+  },
+  {
+    "id": "a1b2c3d4e5f60003",
+    "type": "inject",
+    "z": "a1b2c3d4e5f60001",
+    "name": "driver registered",
+    "props": [
+      {
+        "p": "payload"
+      }
+    ],
+    "payload": "{\"driverId\":\"drv-1001\",\"city\":\"kyiv\"}",
+    "payloadType": "json",
+    "x": 150,
+    "y": 80,
+    "wires": [
+      [
+        "a1b2c3d4e5f60004"
+      ]
+    ],
+    "repeat": "0",
+    "crontab": "",
+    "once": false,
+    "onceDelay": 0.1
+  },
+  {
+    "id": "a1b2c3d4e5f60004",
+    "type": "redkern-journey-enroll",
+    "z": "a1b2c3d4e5f60001",
+    "name": "",
+    "def": "a1b2c3d4e5f60002",
+    "entityId": "payload.driverId",
+    "entityIdType": "msg",
+    "vars": "payload",
+    "varsType": "msg",
+    "x": 380,
+    "y": 80,
+    "wires": [
+      [
+        "a1b2c3d4e5f60009"
+      ]
+    ]
+  },
+  {
+    "id": "a1b2c3d4e5f60005",
+    "type": "inject",
+    "z": "a1b2c3d4e5f60001",
+    "name": "trip completed",
+    "props": [
+      {
+        "p": "payload"
+      },
+      {
+        "p": "topic",
+        "vt": "str"
+      }
+    ],
+    "topic": "trip_completed",
+    "payload": "{\"driverId\":\"drv-1001\",\"ts\":\"2027-01-02T10:00:00Z\"}",
+    "payloadType": "json",
+    "x": 140,
+    "y": 160,
+    "wires": [
+      [
+        "a1b2c3d4e5f60006"
+      ]
+    ],
+    "repeat": "0",
+    "crontab": "",
+    "once": false,
+    "onceDelay": 0.1
+  },
+  {
+    "id": "a1b2c3d4e5f60006",
+    "type": "redkern-journey-event",
+    "z": "a1b2c3d4e5f60001",
+    "name": "",
+    "def": "a1b2c3d4e5f60002",
+    "entityId": "payload.driverId",
+    "entityIdType": "msg",
+    "event": "topic",
+    "eventType": "msg",
+    "x": 380,
+    "y": 160,
+    "wires": [
+      [
+        "a1b2c3d4e5f60009"
+      ],
+      [
+        "a1b2c3d4e5f60009"
+      ]
+    ]
+  },
+  {
+    "id": "a1b2c3d4e5f60007",
+    "type": "redkern-journey-actions",
+    "z": "a1b2c3d4e5f60001",
+    "name": "",
+    "def": "a1b2c3d4e5f60002",
+    "actionNames": [
+      "welcome_push",
+      "reminder_sms",
+      "give_bonus"
+    ],
+    "outputs": 4,
+    "batch": 50,
+    "pollMs": 200,
+    "x": 380,
+    "y": 280,
+    "wires": [
+      [
+        "a1b2c3d4e5f60010"
+      ],
+      [
+        "a1b2c3d4e5f60010"
+      ],
+      [
+        "a1b2c3d4e5f60010"
+      ],
+      [
+        "a1b2c3d4e5f60011"
+      ]
+    ]
+  },
+  {
+    "id": "a1b2c3d4e5f60008",
+    "type": "redkern-journey-query",
+    "z": "a1b2c3d4e5f60001",
+    "name": "",
+    "def": "a1b2c3d4e5f60002",
+    "entityId": "payload.driverId",
+    "entityIdType": "msg",
+    "x": 380,
+    "y": 380,
+    "wires": [
+      [
+        "a1b2c3d4e5f60009"
+      ]
+    ]
+  },
+  {
+    "id": "a1b2c3d4e5f60012",
+    "type": "inject",
+    "z": "a1b2c3d4e5f60001",
+    "name": "where is drv-1001?",
+    "props": [
+      {
+        "p": "payload"
+      }
+    ],
+    "payload": "{\"driverId\":\"drv-1001\"}",
+    "payloadType": "json",
+    "x": 150,
+    "y": 380,
+    "wires": [
+      [
+        "a1b2c3d4e5f60008"
+      ]
+    ],
+    "repeat": "0",
+    "crontab": "",
+    "once": false,
+    "onceDelay": 0.1
+  },
+  {
+    "id": "a1b2c3d4e5f60009",
+    "type": "debug",
+    "z": "a1b2c3d4e5f60001",
+    "name": "journey",
+    "active": true,
+    "complete": "true",
+    "x": 640,
+    "y": 120,
+    "wires": [],
+    "tosidebar": true,
+    "console": false,
+    "tostatus": false,
+    "targetType": "full",
+    "statusVal": "",
+    "statusType": "auto"
+  },
+  {
+    "id": "a1b2c3d4e5f60013",
+    "type": "inject",
+    "z": "a1b2c3d4e5f60001",
+    "name": "exit drv-1001",
+    "props": [
+      {
+        "p": "payload"
+      }
+    ],
+    "payload": "{\"driverId\":\"drv-1001\"}",
+    "payloadType": "json",
+    "x": 150,
+    "y": 460,
+    "wires": [
+      [
+        "a1b2c3d4e5f60014"
+      ]
+    ],
+    "repeat": "0",
+    "crontab": "",
+    "once": false,
+    "onceDelay": 0.1
+  },
+  {
+    "id": "a1b2c3d4e5f60014",
+    "type": "redkern-journey-exit",
+    "z": "a1b2c3d4e5f60001",
+    "name": "",
+    "def": "a1b2c3d4e5f60002",
+    "entityId": "payload.driverId",
+    "entityIdType": "msg",
+    "x": 380,
+    "y": 460,
+    "wires": []
+  },
+  {
+    "id": "a1b2c3d4e5f60010",
+    "type": "debug",
+    "z": "a1b2c3d4e5f60001",
+    "name": "send communication (dedupe on transitionId:action)",
+    "active": true,
+    "complete": "true",
+    "x": 720,
+    "y": 260,
+    "wires": [],
+    "tosidebar": true,
+    "console": false,
+    "tostatus": false,
+    "targetType": "full",
+    "statusVal": "",
+    "statusType": "auto"
+  },
+  {
+    "id": "a1b2c3d4e5f60011",
+    "type": "debug",
+    "z": "a1b2c3d4e5f60001",
+    "name": "analytics event",
+    "active": true,
+    "complete": "payload",
+    "x": 640,
+    "y": 320,
+    "wires": [],
+    "tosidebar": true,
+    "console": false,
+    "tostatus": false,
+    "targetType": "msg",
+    "statusVal": "",
+    "statusType": "auto"
+  }
+]

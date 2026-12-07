@@ -1,0 +1,49 @@
+# JRN-MET-2: alerts for @redkern/node-red-journey.
+# Gauges are published by every pod with the same value; aggregate with max().
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: redkern-journey
+  labels:
+    app.kubernetes.io/part-of: redkern
+spec:
+  groups:
+    - name: redkern-journey
+      rules:
+        - alert: RedkernJourneyTimerLagHigh
+          expr: max by (def) (redkern_journey_timer_lag_seconds) > 300
+          for: 5m
+          labels:
+            severity: warning
+          annotations:
+            summary: "Journey {{ $labels.def }}: timers fire more than 5 minutes late"
+            description: "Timer lag is {{ $value | humanizeDuration }}. Check that pods with a journey actions node are running and that Redis is healthy."
+        - alert: RedkernJourneyDeadActions
+          expr: sum by (def, action) (increase(redkern_journey_actions_total{result="dead"}[15m])) > 0
+          labels:
+            severity: warning
+          annotations:
+            summary: "Journey {{ $labels.def }}: action {{ $labels.action }} expired without being sent"
+            description: "Actions older than actionTtl were dropped. Usually no actions node was running for this definition."
+        - alert: RedkernJourneyIgnoredSpike
+          expr: |
+            sum by (def) (rate(redkern_journey_ignored_total[30m]))
+              > 5 * sum by (def) (rate(redkern_journey_ignored_total[30m] offset 1w))
+            and sum by (def) (rate(redkern_journey_ignored_total[30m])) > 0.1
+          for: 15m
+          labels:
+            severity: info
+          annotations:
+            summary: "Journey {{ $labels.def }}: ignored events are 5x above last week"
+            description: "Look at the reason label: not_enrolled usually means enroll stopped, guard_false a changed payload."
+        - alert: RedkernJourneyCasConflictsGrowing
+          expr: |
+            sum by (def) (rate(redkern_journey_cas_conflicts_total[10m]))
+              > 2 * sum by (def) (rate(redkern_journey_cas_conflicts_total[10m] offset 1d))
+            and sum by (def) (rate(redkern_journey_cas_conflicts_total[10m])) > 1
+          for: 10m
+          labels:
+            severity: info
+          annotations:
+            summary: "Journey {{ $labels.def }}: CAS conflicts are growing"
+            description: "Many concurrent events for the same entities. Check for duplicate event sources."

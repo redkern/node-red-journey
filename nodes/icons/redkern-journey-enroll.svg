@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="40" height="60" viewBox="0 0 40 60">
+  <title>Journey enroll</title>
+  <g fill="none" stroke="#fff" stroke-linecap="round" stroke-linejoin="round" stroke-width="2.6">
+    <circle cx="8" cy="22" r="4"/><circle cx="32" cy="12" r="4"/><path d="M12 22c9 0 7-10 16-10"/>
+    <path d="M27 38h10M32 33v10"/>
+  </g>
+</svg>

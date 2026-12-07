@@ -1,0 +1,629 @@
+<script src="resources/@redkern/node-red-journey/definition.js"></script>
+<script src="resources/@redkern/node-red-journey/diagram.js"></script>
+
+<style>
+  .redkern-journey-errors { margin: 6px 0; padding: 6px 8px; border-radius: 4px; font-size: 12px; max-height: 120px; overflow: auto; }
+  .redkern-journey-errors.ok { background: #eef7ee; color: #2f6b2f; }
+  .redkern-journey-errors.bad { background: #fbeaea; color: #8a1f1f; }
+  .redkern-journey-errors.warn { background: #fff6e0; color: #7a5300; }
+  .redkern-journey-errors code { font-size: 11px; }
+  .redkern-journey-diagram-box { border: 1px solid var(--red-ui-secondary-border-color, #ddd); border-radius: 4px; overflow: auto; max-height: 320px; background: #fff; }
+  .redkern-journey-sidebar { padding: 8px; font-size: 12px; height: 100%; overflow-y: auto; box-sizing: border-box; }
+  .redkern-journey-sidebar h4 { margin: 12px 0 4px; }
+  .redkern-journey-sidebar .rkj-def { border-bottom: 1px solid var(--red-ui-secondary-border-color, #ddd); padding-bottom: 8px; margin-bottom: 8px; }
+  .redkern-journey-sidebar .rkj-meta { color: var(--red-ui-secondary-text-color, #666); margin: 2px 0 6px; }
+  .redkern-journey-sidebar table { width: 100%; border-collapse: collapse; }
+  .redkern-journey-sidebar td { border-top: 1px solid #eee; padding: 2px 4px; vertical-align: top; }
+  .redkern-journey-sidebar pre { white-space: pre-wrap; word-break: break-all; font-size: 11px; max-height: 200px; overflow: auto; }
+  .redkern-journey-actions-list li { font-family: monospace; }
+  .redkern-journey-actions-list .added { color: #2f6b2f; }
+  .redkern-journey-actions-list .removed { color: #8a1f1f; text-decoration: line-through; }
+</style>
+
+<script type="text/javascript">
+(function () {
+  var CATEGORY = 'redkern journey';
+  var JD = window.RedkernJourneyDefinition;
+  var DIAGRAM = window.RedkernJourneyDiagram;
+  var ENTITY_TYPES = ['msg', 'flow', 'global', 'str', 'env'];
+
+  function esc(text) { return $('<div>').text(String(text)).html(); }
+
+  function compileNode(defNode) {
+    if (!defNode || !JD) return null;
+    return JD.compileSet({ definition: defNode.definition, previous: defNode.previous });
+  }
+
+  function compileById(id) {
+    return compileNode(id ? RED.nodes.node(id) : null);
+  }
+
+  function defLabel(defNode, fallback) {
+    if (!defNode) return fallback;
+    if (defNode.name) return defNode.name;
+    try {
+      var d = JSON.parse(defNode.definition);
+      return d.id + ' v' + d.version;
+    } catch (e) { return fallback; }
+  }
+
+  function errorsHtml(errors) {
+    return '<b>' + errors.length + ' problem' + (errors.length === 1 ? '' : 's') + ':</b><br>' + errors.slice(0, 30).map(function (e) {
+      return '<code>' + esc(e.path) + '</code> ' + esc(e.message);
+    }).join('<br>');
+  }
+
+  function api(method, path, data) {
+    var options = { url: 'redkern/journey/' + path, method: method, dataType: 'json' };
+    if (method === 'GET') options.data = data;
+    else { options.data = JSON.stringify(data || {}); options.contentType = 'application/json'; }
+    return $.ajax(options);
+  }
+
+  function apiError(xhr) {
+    var body = xhr && xhr.responseJSON;
+    if (body && body.code === 'NO_ACTIVE_ENTRIES') return 'no definition is deployed yet';
+    if (body && body.code === 'ADMIN_AUTH_REQUIRED') return 'admin routes need adminAuth in settings.js';
+    return (body && (body.error || body.code)) || (xhr && xhr.statusText) || 'request failed';
+  }
+
+  function setupTabs(prefix, tabs) {
+    var t = RED.tabs.create({
+      id: prefix + '-tabs',
+      onchange: function (tab) {
+        $('#' + prefix + '-tabs-content').children().hide();
+        $('#' + tab.id).show();
+        $(window).trigger('resize');
+      }
+    });
+    tabs.forEach(function (tab) { t.addTab(tab); });
+    return t;
+  }
+
+  // -------------------------------------------------------------------------
+  // redkern-journey-def (JRN-UI-1, JRN-DEF-6, JRN-VER-1/2)
+  // -------------------------------------------------------------------------
+  var DEFAULT_DEFINITION = JSON.stringify({
+    id: 'driver-onboarding', version: 1, entity: 'driver', initial: 'welcomed', reenroll: 'never',
+    states: {
+      welcomed: { enter: ['welcome_push'], on: { trip_completed: { to: 'activated' } }, after: [{ in: '72h', to: 'reminded' }] },
+      reminded: { enter: ['reminder_sms'], on: { trip_completed: { to: 'activated' } }, after: [{ in: '7d', to: 'expired' }] },
+      activated: { enter: ['give_bonus'], final: true },
+      expired: { final: true }
+    }
+  }, null, 2);
+
+  RED.nodes.registerType('redkern-journey-def', {
+    category: 'config',
+    color: '#E2B6E6',
+    defaults: {
+      name: { value: '' },
+      definition: {
+        value: DEFAULT_DEFINITION,
+        validate: function (v) {
+          var r = JD ? JD.compileSet({ definition: v, previous: this.previous }) : { ok: true };
+          return r.ok;
+        }
+      },
+      previous: { value: '[]' },
+      redisMode: { value: 'standalone' },
+      redisHost: { value: '' },
+      redisPort: { value: 6379, validate: RED.validators.number() },
+      redisDb: { value: 0, validate: RED.validators.number() },
+      redisNodes: { value: '[]' },
+      redisTls: { value: false },
+      redisConnectTimeoutMs: { value: 10000, validate: RED.validators.number() },
+      redisCommandTimeoutMs: { value: 5000, validate: RED.validators.number() },
+      actionTtlHours: { value: 24, validate: RED.validators.number() }
+    },
+    credentials: { redisUsername: { type: 'text' }, redisPassword: { type: 'password' } },
+    label: function () { return defLabel(this, 'journey definition'); },
+    paletteLabel: 'journey definition',
+    oneditprepare: function () {
+      var node = this;
+      setupTabs('redkern-journey-def', [
+        { id: 'redkern-journey-def-tab-definition', label: 'Definition' },
+        { id: 'redkern-journey-def-tab-previous', label: 'Previous versions' },
+        { id: 'redkern-journey-def-tab-redis', label: 'Redis' },
+        { id: 'redkern-journey-def-tab-options', label: 'Options' }
+      ]);
+      node._editor = RED.editor.createEditor({ id: 'node-input-definition-editor', mode: 'ace/mode/json', value: node.definition || DEFAULT_DEFINITION });
+      node._previousEditor = RED.editor.createEditor({ id: 'node-input-previous-editor', mode: 'ace/mode/json', value: node.previous || '[]' });
+      $('#node-config-input-redisMode').on('change', function () {
+        var cluster = $(this).val() === 'cluster';
+        $('.redkern-journey-standalone').toggle(!cluster);
+        $('.redkern-journey-cluster').toggle(cluster);
+      }).trigger('change');
+
+      // JSON schema hints in Monaco (restored on close)
+      node._schemaRestore = null;
+      try {
+        if (window.monaco && monaco.languages && monaco.languages.json && JD) {
+          var defaults = monaco.languages.json.jsonDefaults;
+          var previous = defaults.diagnosticsOptions;
+          node._schemaRestore = function () { defaults.setDiagnosticsOptions(previous); };
+          defaults.setDiagnosticsOptions($.extend({}, previous, {
+            validate: true,
+            schemas: (previous.schemas || []).concat([{ uri: JD.SCHEMA.$id, fileMatch: ['*'], schema: JD.SCHEMA }])
+          }));
+        }
+      } catch (e) { node._schemaRestore = null; }
+
+      var server = null;
+      function refreshServer() {
+        api('GET', 'defs').done(function (body) { server = body.defs || []; update(); }).fail(function () { server = []; });
+      }
+      function update() {
+        var r = JD.compileSet({ definition: node._editor.getValue(), previous: node._previousEditor.getValue() });
+        var box = $('#redkern-journey-def-errors');
+        if (!r.ok) {
+          box.attr('class', 'redkern-journey-errors bad').html(errorsHtml(r.errors));
+          return;
+        }
+        var warnings = [];
+        var deployed = (server || []).filter(function (d) { return d.id === r.id; })[0];
+        if (deployed && deployed.counts) {
+          Object.keys(deployed.counts.versions || {}).forEach(function (v) {
+            var n = deployed.counts.versions[v];
+            if (n > 0 && !r.versions[v] && !(r.current.migrations || {})[v] && r.current.onRemoved !== 'exit') {
+              warnings.push('<code>version ' + esc(v) + '</code> has ' + n + ' active instances: keep it in previous versions, add <code>migrations["' + esc(v) + '"]</code> or set <code>onRemoved: "exit"</code>, otherwise the deploy fails');
+            }
+          });
+        }
+        box.attr('class', 'redkern-journey-errors ' + (warnings.length ? 'warn' : 'ok')).html(
+          warnings.length ? warnings.join('<br>') :
+            'Valid: <b>' + esc(r.id) + '</b> v' + r.current.version + (r.versionList.length > 1 ? ' (keeps v' + r.versionList.slice(1).join(', v') + ')' : '') +
+            ', ' + Object.keys(r.current.states).length + ' states, actions: ' + esc(r.actions.join(', ') || 'none'));
+        var counts = null;
+        if (deployed && deployed.counts && deployed.counts.states) counts = deployed.counts.states[String(r.current.version)] || {};
+        $('#redkern-journey-def-diagram').html(DIAGRAM.render(JD.graph(r.current), { counts: counts }));
+      }
+      var timer = null;
+      function schedule() { clearTimeout(timer); timer = setTimeout(update, 300); }
+      node._editor.getSession().on('change', schedule);
+      node._previousEditor.getSession().on('change', schedule);
+      $('#redkern-journey-def-archive').on('click', function (event) {
+        event.preventDefault();
+        var current;
+        var previous;
+        try {
+          current = JSON.parse(node._editor.getValue());
+          previous = JSON.parse(node._previousEditor.getValue() || '[]');
+        } catch (e) {
+          RED.notify('Fix the JSON first: ' + e.message, 'error');
+          return;
+        }
+        if (!Array.isArray(previous)) previous = [];
+        var keep = JSON.parse(JSON.stringify(current));
+        delete keep.migrations;
+        delete keep.onRemoved;
+        previous.unshift(keep);
+        var dropped = previous.length > JD.MAX_PREVIOUS ? previous.slice(JD.MAX_PREVIOUS) : [];
+        previous = previous.slice(0, JD.MAX_PREVIOUS);
+        current.version = (Number(current.version) || 0) + 1;
+        node._editor.setValue(JSON.stringify(current, null, 2), -1);
+        node._previousEditor.setValue(JSON.stringify(previous, null, 2), -1);
+        if (dropped.length) RED.notify('Version ' + dropped.map(function (d) { return d.version; }).join(', ') + ' is no longer kept: add migrations or onRemoved for its active instances.', 'warning');
+        update();
+      });
+      update();
+      refreshServer();
+    },
+    oneditsave: function () {
+      this.definition = this._editor.getValue();
+      this.previous = this._previousEditor.getValue();
+      $('#node-config-input-definition').val(this.definition);
+      $('#node-config-input-previous').val(this.previous);
+      if (this._schemaRestore) this._schemaRestore();
+      this._editor.destroy();
+      this._previousEditor.destroy();
+      delete this._editor;
+      delete this._previousEditor;
+    },
+    oneditcancel: function () {
+      if (this._schemaRestore) this._schemaRestore();
+      this._editor.destroy();
+      this._previousEditor.destroy();
+      delete this._editor;
+      delete this._previousEditor;
+    },
+    oneditresize: function (size) {
+      var height = Math.max(200, Math.floor((size.height - 260) / 2));
+      $('#node-input-definition-editor').css('height', height + 'px');
+      $('#node-input-previous-editor').css('height', (size.height - 160) + 'px');
+      if (this._editor) this._editor.resize();
+      if (this._previousEditor) this._previousEditor.resize();
+    }
+  });
+
+  // -------------------------------------------------------------------------
+  // shared prepare for nodes with def + entityId
+  // -------------------------------------------------------------------------
+  function entityInput() {
+    $('#node-input-entityId').typedInput({ default: 'msg', types: ENTITY_TYPES, typeField: '#node-input-entityIdType' });
+  }
+
+  function baseDefaults(extra) {
+    var d = {
+      name: { value: '' },
+      def: { value: '', type: 'redkern-journey-def', required: true },
+      entityId: { value: 'payload.entityId', required: true },
+      entityIdType: { value: 'msg' }
+    };
+    Object.keys(extra || {}).forEach(function (k) { d[k] = extra[k]; });
+    return d;
+  }
+
+  function nodeLabel(node, fallback) {
+    if (node.name) return node.name;
+    var d = node.def ? RED.nodes.node(node.def) : null;
+    return d ? fallback + ': ' + defLabel(d, '') : fallback;
+  }
+
+  RED.nodes.registerType('redkern-journey-enroll', {
+    category: CATEGORY, color: '#E2B6E6', icon: 'redkern-journey-enroll.svg', inputs: 1, outputs: 1,
+    paletteLabel: 'journey enroll', inputLabels: 'entity', outputLabels: ['result'],
+    defaults: baseDefaults({ vars: { value: '' }, varsType: { value: 'msg' } }),
+    label: function () { return nodeLabel(this, 'enroll'); },
+    oneditprepare: function () {
+      entityInput();
+      $('#node-input-vars').typedInput({ default: 'msg', types: ['msg', 'json'], typeField: '#node-input-varsType' });
+    }
+  });
+
+  RED.nodes.registerType('redkern-journey-event', {
+    category: CATEGORY, color: '#E2B6E6', icon: 'redkern-journey-event.svg', inputs: 1, outputs: 2,
+    paletteLabel: 'journey event', inputLabels: 'event', outputLabels: ['applied', 'ignored'],
+    defaults: baseDefaults({ event: { value: 'topic', required: true }, eventType: { value: 'msg' } }),
+    label: function () { return nodeLabel(this, 'event'); },
+    oneditprepare: function () {
+      entityInput();
+      $('#node-input-event').typedInput({ default: 'msg', types: ['msg', 'str'], typeField: '#node-input-eventType' });
+    }
+  });
+
+  RED.nodes.registerType('redkern-journey-exit', {
+    category: CATEGORY, color: '#E2B6E6', icon: 'redkern-journey-exit.svg', inputs: 1, outputs: 0,
+    paletteLabel: 'journey exit', inputLabels: 'entity',
+    defaults: baseDefaults({ reason: { value: 'manual' }, reasonType: { value: 'str' } }),
+    label: function () { return nodeLabel(this, 'exit'); },
+    oneditprepare: function () {
+      entityInput();
+      $('#node-input-reason').typedInput({ default: 'str', types: ['str', 'msg'], typeField: '#node-input-reasonType' });
+    }
+  });
+
+  RED.nodes.registerType('redkern-journey-query', {
+    category: CATEGORY, color: '#E2B6E6', icon: 'redkern-journey-query.svg', inputs: 1, outputs: 1,
+    paletteLabel: 'journey query', inputLabels: 'entity', outputLabels: ['instance'],
+    defaults: baseDefaults({}),
+    label: function () { return nodeLabel(this, 'query'); },
+    oneditprepare: function () { entityInput(); }
+  });
+
+  // -------------------------------------------------------------------------
+  // redkern-journey-actions: outputs built from the definition (JRN-UI-2)
+  // -------------------------------------------------------------------------
+  RED.nodes.registerType('redkern-journey-actions', {
+    category: CATEGORY, color: '#E2B6E6', icon: 'redkern-journey-actions.svg', inputs: 0, outputs: 1,
+    paletteLabel: 'journey actions',
+    defaults: {
+      name: { value: '' },
+      def: { value: '', type: 'redkern-journey-def', required: true },
+      actionNames: {
+        value: [],
+        validate: function (v) {
+          var r = compileById(this.def);
+          if (!r || !r.ok) return true;
+          return r.actions.every(function (a) { return (v || []).indexOf(a) !== -1; });
+        }
+      },
+      outputs: { value: 1 },
+      batch: { value: 50, validate: RED.validators.number() },
+      pollMs: { value: 200, validate: RED.validators.number() }
+    },
+    outputLabels: function (i) {
+      var names = this.actionNames || [];
+      return i < names.length ? names[i] : 'transition';
+    },
+    label: function () { return this.name || nodeLabel(this, 'actions'); },
+    oneditprepare: function () {
+      var node = this;
+      function show() {
+        var r = compileById($('#node-input-def').val());
+        var box = $('#redkern-journey-actions-preview').empty();
+        if (!r) { box.text('Select a definition.'); return; }
+        if (!r.ok) { box.html('<div class="redkern-journey-errors bad">' + errorsHtml(r.errors) + '</div>'); return; }
+        var old = node.actionNames || [];
+        var list = $('<ol class="redkern-journey-actions-list" start="1">').appendTo(box);
+        r.actions.forEach(function (a) {
+          $('<li>').text(a + (old.indexOf(a) === -1 ? '  (new)' : '')).addClass(old.indexOf(a) === -1 ? 'added' : '').appendTo(list);
+        });
+        $('<li>').text('transition (every transition, for analytics)').appendTo(list);
+        old.filter(function (a) { return r.actions.indexOf(a) === -1; }).forEach(function (a) {
+          $('<li>').text(a + '  (removed)').addClass('removed').appendTo(list);
+        });
+      }
+      $('#node-input-def').on('change', show);
+      show();
+    },
+    oneditsave: function () {
+      var r = compileById($('#node-input-def').val());
+      if (!r || !r.ok) return false;
+      var old = this.actionNames || [];
+      var next = r.actions.slice();
+      var map = {};
+      old.forEach(function (name, i) {
+        var j = next.indexOf(name);
+        map[i] = j === -1 ? -1 : j;
+      });
+      map[old.length] = next.length; // transition output stays last
+      next.forEach(function (name, j) { if (old.indexOf(name) === -1) map['new-' + j] = j; });
+      var changed = JSON.stringify(old) !== JSON.stringify(next);
+      this.actionNames = next;
+      $('#node-input-outputs').val(JSON.stringify(map));
+      return changed;
+    }
+  });
+
+  // -------------------------------------------------------------------------
+  // "journeys" sidebar (JRN-UI-3)
+  // -------------------------------------------------------------------------
+  function initSidebar() {
+    if (!RED.sidebar || !RED.sidebar.addTab || $('#redkern-journey-sidebar').length) return;
+    var content = $('<div id="redkern-journey-sidebar" class="redkern-journey-sidebar">');
+    var toolbar = $('<div>');
+    $('<button class="red-ui-sidebar-header-button"><i class="fa fa-refresh"></i></button>').appendTo(toolbar).on('click', refresh);
+    var list = $('<div>').appendTo(content);
+    var search = $('<div>').appendTo(content);
+    $('<h4>Find an entity</h4>').appendTo(search);
+    var defSelect = $('<select style="width: 100%; margin-bottom: 4px;">').appendTo(search);
+    var row = $('<div style="display: flex; gap: 4px;">').appendTo(search);
+    var entityInputBox = $('<input type="text" placeholder="entityId" style="flex: 1;">').appendTo(row);
+    var findButton = $('<button class="red-ui-button">Find</button>').appendTo(row);
+    var result = $('<div>').appendTo(search);
+    var defs = [];
+
+    function refresh() {
+      list.html('<div class="rkj-meta">loading…</div>');
+      api('GET', 'defs').done(function (body) {
+        defs = body.defs || [];
+        list.empty();
+        defSelect.empty();
+        if (!defs.length) list.html('<div class="rkj-meta">No journey definitions are running.</div>');
+        defs.forEach(function (d) {
+          $('<option>').val(d.id).text(d.id).appendTo(defSelect);
+          var box = $('<div class="rkj-def">').appendTo(list);
+          var versions = Object.keys((d.counts && d.counts.versions) || {}).filter(function (v) { return d.counts.versions[v] > 0; });
+          $('<h4>').text(d.id + ' v' + d.version + (d.name ? ' (' + d.name + ')' : '')).appendTo(box);
+          var meta = 'status ' + d.status + ' · ' + ((d.counts && d.counts.total) || 0) + ' active';
+          if (versions.length) meta += ' · by version: ' + versions.map(function (v) { return 'v' + v + ' ' + d.counts.versions[v]; }).join(', ');
+          if (d.queue) meta += ' · queue ' + d.queue.scheduled + ' scheduled, ' + d.queue.ready + ' ready, ' + d.queue.processing + ' in flight';
+          if (!d.actionNodes) meta += ' · no actions node on this instance';
+          $('<div class="rkj-meta">').text(meta).appendTo(box);
+          var src = d.definitions && d.definitions[d.version];
+          if (src) {
+            var r = JD.compileSet({ definition: src });
+            if (r.ok) {
+              var counts = {};
+              Object.keys((d.counts && d.counts.states) || {}).forEach(function (v) {
+                Object.keys(d.counts.states[v]).forEach(function (s) { counts[s] = (counts[s] || 0) + d.counts.states[v][s]; });
+              });
+              $('<div class="redkern-journey-diagram-box">').html(DIAGRAM.render(JD.graph(r.current), { counts: counts })).appendTo(box);
+            }
+          }
+          var buttons = $('<div style="margin-top: 4px;">').appendTo(box);
+          $('<button class="red-ui-button red-ui-button-small">Migrate batch</button>').appendTo(buttons).on('click', function () {
+            api('POST', 'migrate', { def: d.id, count: 500 }).done(function (rep) {
+              RED.notify('Migrated ' + rep.migrated + ', exited ' + rep.exited + ' of ' + rep.scanned + ' scanned' + (rep.cursor !== '0' ? '; run again to continue' : ''), 'success');
+              refresh();
+            }).fail(function (xhr) { RED.notify(apiError(xhr), 'error'); });
+          });
+          $('<button class="red-ui-button red-ui-button-small" style="margin-left: 4px;">Recount</button>').appendTo(buttons).on('click', function () {
+            api('POST', 'recount', { def: d.id }).done(function () { refresh(); }).fail(function (xhr) { RED.notify(apiError(xhr), 'error'); });
+          });
+        });
+      }).fail(function (xhr) { list.html('<div class="rkj-meta">' + esc(apiError(xhr)) + '</div>'); });
+    }
+
+    function show(def, entity) {
+      result.html('<div class="rkj-meta">loading…</div>');
+      api('GET', 'instance', { def: def, entity: entity }).done(function (q) {
+        result.empty();
+        if (!q.exists) { result.html('<div class="rkj-meta">Not enrolled.</div>'); return; }
+        if (!q.active) {
+          result.html('<div class="rkj-meta">Finished in <b>' + esc(q.final) + '</b> at ' + esc(new Date(q.at).toLocaleString()) + (q.reason ? ' (' + esc(q.reason) + ')' : '') + '</div>');
+          return;
+        }
+        $('<div class="rkj-meta">').html('State <b>' + esc(q.state) + '</b> (v' + q.version + ') since ' + esc(new Date(q.enteredAt).toLocaleString())).appendTo(result);
+        if (q.timers && q.timers.length) {
+          $('<div>').html('<b>Timers</b>').appendTo(result);
+          var tt = $('<table>').appendTo(result);
+          q.timers.forEach(function (t) { $('<tr>').html('<td>after ' + esc(t.in) + ' → ' + esc(t.to) + '</td><td>' + esc(new Date(t.dueAt).toLocaleString()) + '</td>').appendTo(tt); });
+        }
+        $('<div>').html('<b>vars</b>').appendTo(result);
+        $('<pre>').text(JSON.stringify(q.vars, null, 2)).appendTo(result);
+        $('<div>').html('<b>History</b>').appendTo(result);
+        var ht = $('<table>').appendTo(result);
+        (q.history || []).slice().reverse().forEach(function (h) {
+          $('<tr>').html('<td>' + esc(new Date(h.at).toLocaleString()) + '</td><td>' + esc((h.from || '∅') + ' → ' + h.to) + '</td><td>' + esc(h.trigger) + '</td>').appendTo(ht);
+        });
+        $('<button class="red-ui-button red-ui-button-small" style="margin-top: 6px;">Exit this instance</button>').appendTo(result).on('click', function () {
+          if (!window.confirm('Exit ' + entity + ' from ' + def + '?')) return;
+          api('POST', 'exit', { def: def, entity: entity, reason: 'manual' }).done(function () { show(def, entity); refresh(); })
+            .fail(function (xhr) { RED.notify(apiError(xhr), 'error'); });
+        });
+      }).fail(function (xhr) { result.html('<div class="rkj-meta">' + esc(apiError(xhr)) + '</div>'); });
+    }
+
+    findButton.on('click', function () { if (entityInputBox.val()) show(defSelect.val(), entityInputBox.val().trim()); });
+    entityInputBox.on('keydown', function (e) { if (e.key === 'Enter') findButton.trigger('click'); });
+
+    RED.sidebar.addTab({
+      id: 'redkern-journey',
+      label: 'journeys',
+      name: 'Journeys',
+      iconClass: 'fa fa-code-fork',
+      content: content,
+      toolbar: toolbar,
+      enableOnEdit: true,
+      onchange: refresh
+    });
+  }
+
+  if (RED.events && RED.events.on) RED.events.on('runtime-state', initSidebar);
+  setTimeout(initSidebar, 0);
+})();
+</script>
+
+<script type="text/html" data-template-name="redkern-journey-def">
+  <div class="form-row">
+    <label for="node-config-input-name"><i class="fa fa-tag"></i> Name</label>
+    <input type="text" id="node-config-input-name" placeholder="optional">
+  </div>
+  <div class="form-row redkern-journey-def-tabs-row">
+    <ul style="min-width: 600px; margin-bottom: 20px;" id="redkern-journey-def-tabs"></ul>
+  </div>
+  <div id="redkern-journey-def-tabs-content">
+    <div id="redkern-journey-def-tab-definition">
+      <input type="hidden" id="node-config-input-definition">
+      <div class="form-row node-text-editor-row">
+        <div style="height: 260px; min-height: 150px;" class="node-text-editor" id="node-input-definition-editor"></div>
+      </div>
+      <div class="form-row">
+        <button class="red-ui-button red-ui-button-small" id="redkern-journey-def-archive"><i class="fa fa-archive"></i> Keep current as previous, start next version</button>
+      </div>
+      <div id="redkern-journey-def-errors" class="redkern-journey-errors"></div>
+      <div class="redkern-journey-diagram-box" id="redkern-journey-def-diagram"></div>
+    </div>
+    <div id="redkern-journey-def-tab-previous" style="display: none;">
+      <input type="hidden" id="node-config-input-previous">
+      <div class="form-tips">Up to two older versions as a JSON array. Instances finish on the version they entered with; new enrolls use the current version.</div>
+      <div class="form-row node-text-editor-row">
+        <div style="height: 300px; min-height: 150px;" class="node-text-editor" id="node-input-previous-editor"></div>
+      </div>
+    </div>
+    <div id="redkern-journey-def-tab-redis" style="display: none;">
+      <div class="form-row">
+        <label for="node-config-input-redisMode">Mode</label>
+        <select id="node-config-input-redisMode"><option value="standalone">standalone</option><option value="cluster">cluster</option></select>
+      </div>
+      <div class="form-row redkern-journey-standalone">
+        <label for="node-config-input-redisHost">Host</label>
+        <input type="text" id="node-config-input-redisHost" placeholder="redis.internal">
+      </div>
+      <div class="form-row redkern-journey-standalone">
+        <label for="node-config-input-redisPort">Port</label>
+        <input type="text" id="node-config-input-redisPort" style="width: 100px;">
+        <label for="node-config-input-redisDb" style="width: auto; margin-left: 12px;">DB</label>
+        <input type="text" id="node-config-input-redisDb" style="width: 60px;">
+      </div>
+      <div class="form-row redkern-journey-cluster">
+        <label for="node-config-input-redisNodes">Nodes</label>
+        <input type="text" id="node-config-input-redisNodes" placeholder='[{"host":"redis-0","port":6379}]'>
+      </div>
+      <div class="form-row">
+        <label for="node-config-input-redisUsername">Username</label>
+        <input type="text" id="node-config-input-redisUsername">
+      </div>
+      <div class="form-row">
+        <label for="node-config-input-redisPassword">Password</label>
+        <input type="password" id="node-config-input-redisPassword">
+      </div>
+      <div class="form-row">
+        <label for="node-config-input-redisTls">TLS</label>
+        <input type="checkbox" id="node-config-input-redisTls" style="width: auto;">
+      </div>
+      <div class="form-row">
+        <label for="node-config-input-redisConnectTimeoutMs">Connect ms</label>
+        <input type="text" id="node-config-input-redisConnectTimeoutMs" style="width: 100px;">
+        <label for="node-config-input-redisCommandTimeoutMs" style="width: auto; margin-left: 12px;">Command ms</label>
+        <input type="text" id="node-config-input-redisCommandTimeoutMs" style="width: 100px;">
+      </div>
+    </div>
+    <div id="redkern-journey-def-tab-options" style="display: none;">
+      <div class="form-row">
+        <label for="node-config-input-actionTtlHours">Action TTL</label>
+        <input type="text" id="node-config-input-actionTtlHours" style="width: 80px;"> hours
+      </div>
+      <div class="form-tips">Actions older than this are counted as <code>dead</code> instead of being sent late.</div>
+    </div>
+  </div>
+</script>
+
+<script type="text/html" data-template-name="redkern-journey-enroll">
+  <div class="form-row"><label for="node-input-def"><i class="fa fa-code-fork"></i> Journey</label><input type="text" id="node-input-def"></div>
+  <div class="form-row"><label for="node-input-entityId"><i class="fa fa-user"></i> Entity id</label><input type="text" id="node-input-entityId" style="width: 70%;"><input type="hidden" id="node-input-entityIdType"></div>
+  <div class="form-row"><label for="node-input-vars">Initial vars</label><input type="text" id="node-input-vars" style="width: 70%;" placeholder="optional"><input type="hidden" id="node-input-varsType"></div>
+  <div class="form-row"><label for="node-input-name"><i class="fa fa-tag"></i> Name</label><input type="text" id="node-input-name"></div>
+</script>
+
+<script type="text/html" data-template-name="redkern-journey-event">
+  <div class="form-row"><label for="node-input-def"><i class="fa fa-code-fork"></i> Journey</label><input type="text" id="node-input-def"></div>
+  <div class="form-row"><label for="node-input-entityId"><i class="fa fa-user"></i> Entity id</label><input type="text" id="node-input-entityId" style="width: 70%;"><input type="hidden" id="node-input-entityIdType"></div>
+  <div class="form-row"><label for="node-input-event"><i class="fa fa-bolt"></i> Event</label><input type="text" id="node-input-event" style="width: 70%;"><input type="hidden" id="node-input-eventType"></div>
+  <div class="form-row"><label for="node-input-name"><i class="fa fa-tag"></i> Name</label><input type="text" id="node-input-name"></div>
+</script>
+
+<script type="text/html" data-template-name="redkern-journey-actions">
+  <input type="hidden" id="node-input-outputs">
+  <div class="form-row"><label for="node-input-def"><i class="fa fa-code-fork"></i> Journey</label><input type="text" id="node-input-def"></div>
+  <div class="form-row"><label>Outputs</label><div id="redkern-journey-actions-preview" style="display: inline-block; width: 70%;"></div></div>
+  <div class="form-row"><label for="node-input-batch">Batch</label><input type="text" id="node-input-batch" style="width: 80px;"> <label for="node-input-pollMs" style="width: auto; margin-left: 12px;">Poll ms</label> <input type="text" id="node-input-pollMs" style="width: 80px;"></div>
+  <div class="form-row"><label for="node-input-name"><i class="fa fa-tag"></i> Name</label><input type="text" id="node-input-name"></div>
+</script>
+
+<script type="text/html" data-template-name="redkern-journey-exit">
+  <div class="form-row"><label for="node-input-def"><i class="fa fa-code-fork"></i> Journey</label><input type="text" id="node-input-def"></div>
+  <div class="form-row"><label for="node-input-entityId"><i class="fa fa-user"></i> Entity id</label><input type="text" id="node-input-entityId" style="width: 70%;"><input type="hidden" id="node-input-entityIdType"></div>
+  <div class="form-row"><label for="node-input-reason">Reason</label><input type="text" id="node-input-reason" style="width: 70%;"><input type="hidden" id="node-input-reasonType"></div>
+  <div class="form-row"><label for="node-input-name"><i class="fa fa-tag"></i> Name</label><input type="text" id="node-input-name"></div>
+</script>
+
+<script type="text/html" data-template-name="redkern-journey-query">
+  <div class="form-row"><label for="node-input-def"><i class="fa fa-code-fork"></i> Journey</label><input type="text" id="node-input-def"></div>
+  <div class="form-row"><label for="node-input-entityId"><i class="fa fa-user"></i> Entity id</label><input type="text" id="node-input-entityId" style="width: 70%;"><input type="hidden" id="node-input-entityIdType"></div>
+  <div class="form-row"><label for="node-input-name"><i class="fa fa-tag"></i> Name</label><input type="text" id="node-input-name"></div>
+</script>
+
+<script type="text/html" data-help-name="redkern-journey-def">
+  <p>A journey definition: a versioned state machine per entity, stored in flows.json so it goes through review (SOX), plus its Redis connection.</p>
+  <h3>Definition</h3>
+  <dl class="message-properties">
+    <dt>id <span class="property-type">string</span></dt><dd>Lowercase id, used in Redis keys and metrics.</dd>
+    <dt>version <span class="property-type">integer</span></dt><dd>Grows with each change. Instances finish on the version they entered with.</dd>
+    <dt>initial, states</dt><dd>States with <code>enter</code> actions, <code>on</code> event transitions <code>{ to, when?, set?, actions? }</code>, <code>after</code> timers <code>{ in: "72h", to }</code> and <code>final</code>.</dd>
+    <dt>reenroll</dt><dd><code>never</code> (default), <code>after_final</code> or <code>restart</code>.</dd>
+    <dt>retainFinal, retain</dt><dd>How long a finished instance is remembered for <code>reenroll</code>: <code>retain</code> on a final state, else <code>retainFinal</code> of the definition (for example <code>"30d"</code>). Default 90 days for <code>never</code>, 1 day otherwise.</dd>
+    <dt>migrations, onRemoved</dt><dd>What happens to instances of versions that are no longer kept.</dd>
+  </dl>
+  <p>Guards are lists of <code>{ field, op, value }</code> (ops: eq, ne, in, nin, gt, gte, lt, lte, exists), all must hold; <code>{ any: [...] }</code> holds when one of its conditions does. Validation runs in this dialog and again on deploy: unreachable states, states without a path to a final state, unknown targets and bad durations stop the deploy with a JSON path.</p>
+  <p>Up to two previous versions are kept on the <i>Previous versions</i> tab.</p>
+</script>
+
+<script type="text/html" data-help-name="redkern-journey-enroll">
+  <p>Enrolls an entity into the journey: creates the instance in the initial state, schedules its timers and queues its <code>enter</code> actions in one atomic step.</p>
+  <h3>Outputs</h3>
+  <dl class="message-properties"><dt>msg.redkern.journey.result</dt><dd><code>enrolled</code>, <code>already_active</code> or <code>reenroll_blocked</code>.</dd></dl>
+  <p>Initial vars (optional) are stored on the instance, at most 4 KB.</p>
+</script>
+
+<script type="text/html" data-help-name="redkern-journey-event">
+  <p>Applies an event to one entity. The first output gets applied transitions with <code>msg.redkern.journey = { def, version, entityId, from, to, trigger, transitionId, rev }</code>; the second gets ignored events with <code>reason</code>: <code>not_enrolled</code>, <code>no_transition</code>, <code>guard_false</code> or <code>final</code>.</p>
+  <p>Concurrent events for one entity on different pods are serialized by revision; their relative order is not guaranteed.</p>
+</script>
+
+<script type="text/html" data-help-name="redkern-journey-actions">
+  <p>One output per action of the definition plus a last <code>transition</code> output for analytics. Actions and timers are taken from the definition's queue by any pod with this node, so a pod crash after a transition does not lose an action.</p>
+  <p>Delivery is at least once: deduplicate side effects with <code>msg.redkern.journey.transitionId + ":" + action</code>.</p>
+  <p><code>msg.payload</code> is <code>{ vars, event }</code>: the instance vars and the payload of the event that caused the transition.</p>
+  <p>When the definition's actions change, open this node and click Done: outputs are rebuilt by action name, so wires stay on the right action.</p>
+</script>
+
+<script type="text/html" data-help-name="redkern-journey-exit">
+  <p>Forces an entity out of the journey: the instance moves to the pseudo-state <code>exited</code> with a reason, and its timers and unsent actions are cancelled. The definition's <code>onExit</code> action, if any, is sent.</p>
+</script>
+
+<script type="text/html" data-help-name="redkern-journey-query">
+  <p>Returns the instance in <code>msg.payload</code>: state, vars, timers with due times and the last 20 transitions.</p>
+</script>
